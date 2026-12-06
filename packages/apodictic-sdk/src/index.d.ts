@@ -11,6 +11,8 @@ export interface SymbolicGatewayOptions {
   rustKernelPath?: string;
   stateDbPath?: string;
   timeoutMs?: number;
+  approvalPublicKeyPem?: string;
+  requireEd25519Approval?: boolean;
 }
 
 export interface ScrubResult {
@@ -37,7 +39,12 @@ export interface VerifyMutationInput {
   currentBalance?: number;
   minReserve?: number;
   maxAutonomousLimit?: number;
+  /**
+   * @deprecated Local offline solver testing only; ignored whenever `approvalPublicKeyPem`,
+   * `requireEd25519Approval`, or a remote gateway `endpoint` is configured.
+   */
   cfoSigned?: boolean;
+  /** Single-use tx_digest-bound Ed25519 CFO approval token minted via `/api/apodictic/approvals` or `signEd25519ApprovalToken()`. */
   approvalToken?: string;
   statutoryVat?: number;
   expectedVat?: number;
@@ -72,6 +79,15 @@ export interface VerifyMutationResult {
     reduction_delta: number;
     patched_sql: string | null;
     solver: string;
+  } | null;
+  unsatCore?: string[];
+  approvalVerification?: {
+    valid?: boolean;
+    verified?: boolean;
+    reason: string;
+    jti?: string;
+    approver?: string;
+    txDigest?: string;
   } | null;
   reason?: string | null;
 }
@@ -152,6 +168,31 @@ export declare class SymbolicGateway {
   health(): Promise<Record<string, unknown>>;
   close(): Promise<void>;
 }
+
+export declare function computeApprovalTxDigest(sql: string, amount?: number): string;
+export declare function signEd25519ApprovalToken(input: {
+  sql?: string;
+  amount?: number;
+  txDigest?: string;
+  privateKeyPem: string;
+  approver?: string;
+  ttlMs?: number;
+  jti?: string;
+}): string;
+export declare function verifyEd25519ApprovalToken(input: {
+  token: string;
+  publicKeyPem: string;
+  expectedSql?: string;
+  expectedAmount?: number;
+  consume?: boolean;
+  consumedSet?: Set<string>;
+}): {
+  valid: boolean;
+  reason: string;
+  jti?: string;
+  approver?: string;
+  txDigest?: string;
+};
 
 export { PGlite } from '@electric-sql/pglite';
 export { ShadowPostgresVerifier } from './pglite_shadow.mjs';

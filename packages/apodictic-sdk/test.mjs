@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -8,6 +9,7 @@ import {
   SymbolicGateway,
   compileDiscoveredPolicyIr,
   discoverSchemaFromSql,
+  signEd25519ApprovalToken,
 } from './src/index.mjs';
 import { createApodicticLangGraphNode, wrapLangGraphTool } from './src/adapters/langgraph.mjs';
 import { createOpenAIGuardrail, wrapOpenAITool } from './src/adapters/openai.mjs';
@@ -749,7 +751,77 @@ try {
     await wasmAdapterGw.close();
   }
 
-  console.log(`✓ Crash/restart durability, rollback persistence, 20x concurrency, ZATCA, Zero-PII HTTP gateway, Policy DAG, 2-phase escrow, RFC 6962, Mod-97/Luhn, Rust daemon, PGlite shadow firewall, z3.Optimize, adversarial SQL bypasses, Odoo 20 firewall, Zero-Python Z3 WASM, schema discovery, and framework adapters passed`);
+  // 19. Single-use tx_digest-bound Ed25519 approval enforcement (rejects unsigned cfoSigned boolean, allows once, blocks replay & tamper)
+  const { publicKey: edPubPem, privateKey: edPrivPem } = crypto.generateKeyPairSync('ed25519', {
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  });
+  const hitlGw = new SymbolicGateway({
+    engine: 'wasm',
+    approvalPublicKeyPem: edPubPem,
+    stateDbPath: path.join(tmpDir, 'hitl_state.db'),
+  });
+  try {
+    const highValueSql = "UPDATE vendor_disbursements SET amount = 90000 WHERE id = 'ed_99';";
+    const unsignedRes = await hitlGw.verifySql(highValueSql, {
+      accountId: 'ed_acct_1',
+      amount: 90000,
+      currentBalance: 250000,
+      minReserve: 50000,
+      maxAutonomousLimit: 50000,
+      cfoSigned: true,
+    });
+    assert.equal(unsignedRes.verified, false, 'Unsigned cfoSigned boolean MUST be rejected when Ed25519 pubkey is configured');
+    assert.equal(unsignedRes.verdict, 'UNSAT');
+
+    const token = signEd25519ApprovalToken({
+      sql: highValueSql,
+      amount: 90000,
+      privateKeyPem: edPrivPem,
+      approver: 'cfo@apodictic-test.dev',
+    });
+    const signedRes = await hitlGw.verifySql(highValueSql, {
+      accountId: 'ed_acct_2',
+      amount: 90000,
+      currentBalance: 250000,
+      minReserve: 50000,
+      maxAutonomousLimit: 50000,
+      approvalToken: token,
+    });
+    assert.equal(signedRes.verified, true, `Valid single-use Ed25519 token failed: ${signedRes.reason}`);
+    assert.equal(signedRes.verdict, 'SAT');
+
+    const replayRes = await hitlGw.verifySql(highValueSql, {
+      accountId: 'ed_acct_3',
+      amount: 90000,
+      currentBalance: 250000,
+      minReserve: 50000,
+      maxAutonomousLimit: 50000,
+      approvalToken: token,
+    });
+    assert.equal(replayRes.verified, false, 'Replayed Ed25519 token MUST be rejected');
+    assert.equal(replayRes.approvalVerification?.reason, 'token_already_consumed_replay_blocked');
+
+    const tamperToken = signEd25519ApprovalToken({
+      sql: highValueSql,
+      amount: 90000,
+      privateKeyPem: edPrivPem,
+    });
+    const tamperRes = await hitlGw.verifySql(highValueSql, {
+      accountId: 'ed_acct_4',
+      amount: 95000,
+      currentBalance: 250000,
+      minReserve: 50000,
+      maxAutonomousLimit: 50000,
+      approvalToken: tamperToken,
+    });
+    assert.equal(tamperRes.verified, false, 'Amount-tampered Ed25519 token MUST be rejected');
+    assert.equal(tamperRes.approvalVerification?.reason, 'tx_digest_mismatch');
+  } finally {
+    await hitlGw.close();
+  }
+
+  console.log(`✓ Crash/restart durability, rollback persistence, 20x concurrency, ZATCA, Zero-PII HTTP gateway, Policy DAG, 2-phase escrow, RFC 6962, Mod-97/Luhn, Rust daemon, PGlite shadow firewall, z3.Optimize, adversarial SQL bypasses, Odoo 20 firewall, Zero-Python Z3 WASM, schema discovery, framework adapters, and Ed25519 HITL tokens passed`);
 } finally {
   await gw2.close();
   fs.rmSync(tmpDir, { recursive: true, force: true });

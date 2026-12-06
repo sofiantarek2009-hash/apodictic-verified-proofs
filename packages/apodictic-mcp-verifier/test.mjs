@@ -611,7 +611,7 @@ rl.on('line', (l) => {
     await new Promise((r) => mockDocOdoo.close(() => r()));
   }
 
-  console.log('✓ @apodictic/mcp-verifier 8-tool spec handshake, schema validation, payload guard, wrap firewall, Ed25519 single-use tokens, wrap-odoo reverse proxy, policy DAG, RFC 6962, audit-report, schema init, HITL webhooks, and Z3 tests passed');
+  console.log('✓ @apodictic/mcp-verifier 10-tool spec handshake, schema validation, payload guard, wrap firewall, Ed25519 single-use tokens, wrap-odoo reverse proxy, policy DAG, RFC 6962, audit-report, schema init, HITL webhooks, and Z3 tests passed');
 } finally {
   fs.rmSync(STATE_DIR, { recursive: true, force: true });
 }

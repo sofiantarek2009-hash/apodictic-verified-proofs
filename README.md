@@ -1,8 +1,8 @@
 # Apodictic — Public Verification Harness, SDKs & CI Attestations (v3.11.0)
 
-> **Public verification suite, open-source SDKs (`apodictic-sdk@3.11.0`, `apodictic-mcp-verifier@3.11.0` + local v3.11.0 workspace sources), installable Odoo 18–20 Partner Addon (`addons/apodictic_odoo_guard`), sealed 26-artifact evidence package, live PostgreSQL 17 Docker CI job, and GitHub Actions CI attestations for [Apodictic](https://www.apodictic.dev).**
+> **Public verification suite, open-source SDKs (`apodictic-sdk@3.11.1`, `apodictic-cli@3.11.0`, `apodictic-mcp-verifier@3.11.0` + local v3.11.0 workspace sources), installable Odoo 18–20 Partner Addon (`addons/apodictic_odoo_guard`), sealed 27-artifact evidence package, live PostgreSQL 17 Docker CI job, and GitHub Actions CI attestations for [Apodictic](https://www.apodictic.dev).**
 >
-> The Apodictic enterprise core (`apodictic_engine/`, `apodictic_infra/` 9-crate Rust workspace with `182/182` unit tests, `proptest`, and `1,000,000`-frame PostgreSQL wire fuzzer) enforces deterministic SQL/ERP/MCP formal verification via Microsoft Z3 `5.4.1`, pure-Rust OxiZ `0.3.4`, and embedded PostgreSQL (`@electric-sql/pglite` & native TCP `pgwire` `SAVEPOINT` mode). This public repository contains all **10 standalone executable Z3 `5.4.1` & Odoo 18–20 proof bundles**, our **v3.11.0 Proof Pack** (**Gist 11**), all **26 SHA-256 sealed receipts** (`manifest.sha256`), the **installable Odoo 18–20 Partner Addon** (`addons/apodictic_odoo_guard`), a dual-job Ubuntu CI pipeline including a **live `postgres:17` Docker service** (`init --dsn` schema auto-discovery, `64` concurrent TCP sessions, `32` concurrent `AFTER UPDATE` PL/pgSQL trigger drains, `ON DELETE CASCADE`, and `40/40` multi-engine red-team bypass tests), and our public **`apodictic-sdk`** (with `@apodictic/sdk/langgraph`, `/openai`, `/vercel-ai`, `/schema-discovery`) & **`apodictic-mcp-verifier`** (`init`, `audit-report` HTML/MD/JSON, `wrap-odoo --hitl-webhook`) packages.
+> The Apodictic enterprise core (`apodictic_engine/`, `apodictic_infra/` 9-crate Rust workspace with `182/182` unit tests, `proptest`, and `1,000,000`-frame PostgreSQL wire fuzzer) enforces deterministic SQL/ERP/MCP formal verification via Microsoft Z3 `5.4.1`, pure-Rust OxiZ `0.3.4`, and embedded PostgreSQL (`@electric-sql/pglite` & native TCP `pgwire` `SAVEPOINT` mode). This public repository contains all **10 standalone executable Z3 `5.4.1` & Odoo 18–20 proof bundles**, our **v3.11.0 Proof Pack** (**Gist 11**), all **27 SHA-256 sealed receipts** (`manifest.sha256`), the **installable Odoo 18–20 Partner Addon** (`addons/apodictic_odoo_guard`), a dual-job Ubuntu CI pipeline including a **live `postgres:17` Docker service** (`init --dsn` schema auto-discovery, `64` concurrent TCP sessions, `32` concurrent `AFTER UPDATE` PL/pgSQL trigger drains, `ON DELETE CASCADE`, and `40/40` multi-engine red-team bypass tests), and our public **`apodictic-sdk`** (with `@apodictic/sdk/langgraph`, `/openai`, `/vercel-ai`, `/schema-discovery`) & **`apodictic-mcp-verifier`** (`init`, `audit-report` HTML/MD/JSON, `wrap-odoo --hitl-webhook`) packages.
 
 ## Instant Zero-Python Verification Demo, Schema Auto-Discovery & Odoo 20 Proxy (`npx`)
 
@@ -15,7 +15,7 @@ npx apodictic-mcp-verifier wrap-odoo --mode observe --port 8070 --upstream http:
 npx apodictic-mcp-verifier audit-report --input ./apodictic-shadow.jsonl --format html --out ./audit-report.html
 ```
 
-## Verify All 26 Sealed Evidence Artifacts (`manifest.sha256`)
+## Verify All 27 Sealed Evidence Artifacts (`manifest.sha256`)
 
 ```bash
 (cd evidence && shasum -a 256 -c manifest.sha256) # macOS
@@ -69,7 +69,7 @@ for f in gists/*/*.py; do echo "=== $f ==="; python3 "$f"; done
 
 - **Live Web Explorer & Proofs:** [`www.apodictic.dev/proofs`](https://www.apodictic.dev/proofs) · [Interactive Sandbox](https://www.apodictic.dev/sandbox) · [Hosted MCP (`/api/mcp`)](https://www.apodictic.dev/mcp) · [`/api/health`](https://www.apodictic.dev/api/health) · [`/api/apodictic/proof-transcript`](https://www.apodictic.dev/api/apodictic/proof-transcript)
 - **AI Agent & Crawler Discovery:** [`/llms.txt`](https://www.apodictic.dev/llms.txt) · [`/llms-full.txt`](https://www.apodictic.dev/llms-full.txt) · [`/.well-known/agent.json`](https://www.apodictic.dev/.well-known/agent.json) · [`/.well-known/mcp.json`](https://www.apodictic.dev/.well-known/mcp.json) · [`/sitemap.xml`](https://www.apodictic.dev/sitemap.xml)
-- **Published npm Packages (v3.11.0):** [`apodictic-sdk@3.11.0`](https://www.npmjs.com/package/apodictic-sdk) · [`apodictic-mcp-verifier@3.11.0`](https://www.npmjs.com/package/apodictic-mcp-verifier)
+- **Published npm Packages (v3.11.0 / v3.11.1):** [`apodictic-sdk@3.11.1`](https://www.npmjs.com/package/apodictic-sdk) · [`apodictic-mcp-verifier@3.11.0`](https://www.npmjs.com/package/apodictic-mcp-verifier) · [`apodictic-cli@3.11.0`](https://www.npmjs.com/package/apodictic-cli)
 - **Technical Briefs (PDF):** [Working Paper](https://www.apodictic.dev/apodictic-working-paper-2026.pdf) · [System Model Card](https://www.apodictic.dev/apodictic-model-card-v3.pdf) · [Security Architecture Brief](https://www.apodictic.dev/apodictic-security-architecture-brief.pdf)
 
 ## Proof Bundles & Related Systems
@@ -78,5 +78,5 @@ for f in gists/*/*.py; do echo "=== $f ==="; python3 "$f"; done
 - **Polymarket Statistical Models:** [Showcase Repo](https://github.com/sofiantarek2009-hash/polymarket-prediction-models) · [Runnable Proof Gist](https://gist.github.com/sofiantarek2009-hash/9b62a1b39b175a7574452c393e16f71f)
 - **AI Legal NLP, Biotech & Forecasting:** [Showcase Repo](https://github.com/sofiantarek2009-hash/ai-legal-compliance-nlp) · [Runnable Proof Gist](https://gist.github.com/sofiantarek2009-hash/66bcce759395d549fa402d0ee4411cd8)
 - **Autonomous Fixed-Wing UAV (SIL):** [Showcase Repo](https://github.com/sofiantarek2009-hash/autonomous-fixed-wing-uav) · [Runnable Proof Gist](https://gist.github.com/sofiantarek2009-hash/5a2fe80e4b6eb7809202c54b7a337255)
-- **Apodictic Public Verification Harness (11 Proof Bundles + 26 Sealed Artifacts):** [apodictic-verified-proofs](https://github.com/sofiantarek2009-hash/apodictic-verified-proofs)
+- **Apodictic Public Verification Harness (11 Proof Bundles + 27 Sealed Artifacts):** [apodictic-verified-proofs](https://github.com/sofiantarek2009-hash/apodictic-verified-proofs)
 - **Live Explorer & AI Agent Specs:** [www.apodictic.dev/proofs](https://www.apodictic.dev/proofs) · [`llms.txt`](https://www.apodictic.dev/llms.txt) · [`.well-known/agent.json`](https://www.apodictic.dev/.well-known/agent.json) · [GitHub Profile](https://github.com/sofiantarek2009-hash)

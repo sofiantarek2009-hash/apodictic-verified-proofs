@@ -5,6 +5,7 @@
  * and Zero-PII local redaction before any cloud egress.
  */
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -70,6 +71,97 @@ const PATTERNS = [
 const SRC_DIR = path.dirname(fileURLToPath(import.meta.url));
 const WORKER_SCRIPT = path.join(SRC_DIR, 'enclave_worker.py');
 const DEFAULT_REPO_ROOT = path.resolve(SRC_DIR, '..', '..', '..');
+const CONSUMED_APPROVAL_JTIS = new Set();
+
+export function computeApprovalTxDigest(sql, amount = 0) {
+  const normSql = String(sql || '').replace(/\s+/g, ' ').trim();
+  const cents = Math.round(Number(amount || 0) * 100);
+  return crypto.createHash('sha256').update(`${normSql}|${cents}`).digest('hex');
+}
+
+export function signEd25519ApprovalToken({
+  sql = '',
+  amount = 0,
+  txDigest,
+  privateKeyPem,
+  approver = 'cfo',
+  ttlMs = 300000,
+  jti = crypto.randomUUID(),
+} = {}) {
+  if (!privateKeyPem) {
+    throw new Error('signEd25519ApprovalToken requires privateKeyPem');
+  }
+  const digest = String(txDigest || computeApprovalTxDigest(sql, amount));
+  const now = Date.now();
+  const payloadObj = {
+    jti,
+    tx_digest: digest,
+    amount_cents: Math.round(Number(amount || 0) * 100),
+    approver: String(approver || 'cfo'),
+    iat: now,
+    exp: now + ttlMs,
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
+  const privKey = crypto.createPrivateKey(privateKeyPem);
+  const sigB64 = crypto.sign(null, Buffer.from(payloadB64, 'utf8'), privKey).toString('base64url');
+  return `${payloadB64}.${sigB64}`;
+}
+
+export function verifyEd25519ApprovalToken({
+  token,
+  publicKeyPem,
+  expectedSql = '',
+  expectedAmount = 0,
+  consume = true,
+  consumedSet = CONSUMED_APPROVAL_JTIS,
+} = {}) {
+  if (!token || !publicKeyPem) {
+    return { valid: false, reason: 'missing_token_or_pubkey' };
+  }
+  try {
+    const parts = String(token).trim().split('.');
+    if (parts.length !== 2 || !parts[0] || !parts[1]) {
+      return { valid: false, reason: 'malformed_ed25519_token' };
+    }
+    const [payloadB64, sigB64] = parts;
+    const pubKey = crypto.createPublicKey(publicKeyPem);
+    const sigOk = crypto.verify(
+      null,
+      Buffer.from(payloadB64, 'utf8'),
+      pubKey,
+      Buffer.from(sigB64, 'base64url')
+    );
+    if (!sigOk) {
+      return { valid: false, reason: 'invalid_ed25519_signature' };
+    }
+    const decoded = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (!decoded?.jti || !decoded?.tx_digest || !Number.isFinite(decoded.exp)) {
+      return { valid: false, reason: 'incomplete_claims' };
+    }
+    if (decoded.exp <= Date.now()) {
+      return { valid: false, reason: 'token_expired' };
+    }
+    const expectedDigest = computeApprovalTxDigest(expectedSql, expectedAmount);
+    if (decoded.tx_digest !== expectedDigest) {
+      return { valid: false, reason: 'tx_digest_mismatch' };
+    }
+    if (consumedSet.has(decoded.jti)) {
+      return { valid: false, reason: 'token_already_consumed_replay_blocked' };
+    }
+    if (consume) {
+      consumedSet.add(decoded.jti);
+    }
+    return {
+      valid: true,
+      reason: 'verified_single_use_ed25519',
+      jti: decoded.jti,
+      approver: decoded.approver || 'cfo',
+      txDigest: decoded.tx_digest,
+    };
+  } catch (err) {
+    return { valid: false, reason: err instanceof Error ? err.message : 'verification_error' };
+  }
+}
 
 export class SymbolicGateway {
   constructor(options = {}) {
@@ -85,6 +177,9 @@ export class SymbolicGateway {
     this.rustKernelPath = options.rustKernelPath || process.env.APODICTIC_RUST_KERNEL || '';
     this.stateDbPath = options.stateDbPath || process.env.APODICTIC_STATE_DB || '';
     this.timeoutMs = options.timeoutMs ?? 15000;
+    this.approvalPublicKeyPem = options.approvalPublicKeyPem || process.env.APODICTIC_APPROVAL_PUBKEY_PEM || '';
+    this.requireEd25519Approval = Boolean(options.requireEd25519Approval || this.approvalPublicKeyPem);
+    this._consumedApprovalJtis = new Set();
 
     this.forward = new Map();
     this.sensitiveSecrets = new Map();
@@ -301,20 +396,23 @@ export class SymbolicGateway {
     const targetUrl = this.endpoint.endsWith('/api/v1/enclave')
       ? this.endpoint
       : `${this.endpoint.replace(/\/+$/, '')}`;
+    const remoteParams = { ...params };
+    delete remoteParams.cfoSigned;
+    delete remoteParams.cfoApproved;
     const body = targetUrl.includes('/api/apodictic/verify') && method === 'verify_mutation'
       ? {
-          payload: params.sql,
-          action: params.action,
-          amount: params.amount ?? 0,
-          currentBalance: params.currentBalance,
-          minReserve: params.minReserve,
-          maxAutonomousLimit: params.maxAutonomousLimit,
-          cfoApproved: params.cfoSigned,
-          vatRate: params.statutoryVat,
-          expectedVatRate: params.expectedVat,
-          targetSystem: params.targetSystem,
+          payload: remoteParams.sql,
+          action: remoteParams.action,
+          amount: remoteParams.amount ?? 0,
+          currentBalance: remoteParams.currentBalance,
+          minReserve: remoteParams.minReserve,
+          maxAutonomousLimit: remoteParams.maxAutonomousLimit,
+          ...(remoteParams.approvalToken ? { approvalToken: remoteParams.approvalToken } : {}),
+          vatRate: remoteParams.statutoryVat,
+          expectedVatRate: remoteParams.expectedVat,
+          targetSystem: remoteParams.targetSystem,
         }
-      : { method, params };
+      : { method, params: remoteParams };
 
     const res = await fetch(targetUrl, {
       method: 'POST',
@@ -425,11 +523,73 @@ export class SymbolicGateway {
     });
   }
 
+  _resolveApprovalForMutation(input = {}, rawSql = '') {
+    const rawToken = input.approvalToken ?? input._apodictic_approval_token;
+    const approvalToken = typeof rawToken === 'string' ? rawToken.trim() : '';
+
+    if (this.endpoint && !this.airgap) {
+      return {
+        rejected: false,
+        cfoSigned: false,
+        approvalToken: approvalToken || undefined,
+        approvalVerification: null,
+      };
+    }
+
+    if (approvalToken) {
+      const check = verifyEd25519ApprovalToken({
+        token: approvalToken,
+        publicKeyPem: this.approvalPublicKeyPem,
+        expectedSql: rawSql,
+        expectedAmount: input.amount ?? 0,
+        consume: true,
+        consumedSet: this._consumedApprovalJtis,
+      });
+      return {
+        rejected: !check.valid,
+        cfoSigned: check.valid,
+        approvalToken,
+        approvalVerification: check,
+      };
+    }
+
+    if (this.requireEd25519Approval || this.approvalPublicKeyPem) {
+      return {
+        rejected: false,
+        cfoSigned: false,
+        approvalToken: undefined,
+        approvalVerification: input.cfoSigned
+          ? { valid: false, reason: 'unsigned_boolean_cfo_flag_rejected_ed25519_token_required' }
+          : null,
+      };
+    }
+
+    return {
+      rejected: false,
+      cfoSigned: Boolean(input.cfoSigned),
+      approvalToken: undefined,
+      approvalVerification: null,
+    };
+  }
+
   async verifyMutationNativeRust(input = {}) {
     if (input.amount !== undefined && (!Number.isFinite(Number(input.amount)) || Number(input.amount) < 0)) {
       throw new Error('Invalid mutation amount: must be a non-negative finite number');
     }
     const rawSql = String(input.sql || '').replace(ZERO_WIDTH_RE, '');
+    const approval = this._resolveApprovalForMutation(input, rawSql);
+    if (approval.rejected) {
+      return {
+        verdict: 'UNSAT',
+        verified: false,
+        engine: 'apodictic-ed25519-hitl-gate',
+        unsatCore: ['INV_APPROVAL_TOKEN_INVALID'],
+        reason: `INV_APPROVAL_TOKEN_INVALID: ${approval.approvalVerification?.reason || 'invalid_token'}`,
+        approvalVerification: approval.approvalVerification,
+        redactions: 0,
+        sanitizedSql: rawSql,
+      };
+    }
     const r = await this._callRustWorker({
       sql: rawSql,
       account: input.accountId || 'sdk_default',
@@ -437,7 +597,7 @@ export class SymbolicGateway {
       current_balance: input.currentBalance ?? 250000,
       min_reserve: input.minReserve ?? 50000,
       spending_limit: input.maxAutonomousLimit ?? 50000,
-      cfo_signed: Boolean(input.cfoSigned),
+      cfo_signed: approval.cfoSigned,
       pgoutput_hex: input.pgoutputHex || undefined,
     });
     const ast = r.rust_sql_ast || {};
@@ -487,9 +647,22 @@ export class SymbolicGateway {
     }
 
     const rawSql = String(input.sql || '').replace(ZERO_WIDTH_RE, '');
+    const approval = this._resolveApprovalForMutation(input, rawSql);
+    if (approval.rejected) {
+      return {
+        verdict: 'UNSAT',
+        verified: false,
+        engine: 'apodictic-ed25519-hitl-gate',
+        unsatCore: ['INV_APPROVAL_TOKEN_INVALID'],
+        reason: `INV_APPROVAL_TOKEN_INVALID: ${approval.approvalVerification?.reason || 'invalid_token'}`,
+        approvalVerification: approval.approvalVerification,
+        redactions: 0,
+        sanitizedSql: rawSql,
+      };
+    }
     const scrubbed = this.scrubSqlAst(rawSql);
     const hasExplicitCurrentBalance = input.currentBalance !== undefined && input.currentBalance !== null;
-    const odooEval = evaluateOdoo20Call(input);
+    const odooEval = evaluateOdoo20Call({ ...input, cfoSigned: approval.cfoSigned });
 
     const payload = {
       sql: this.endpoint ? scrubbed.sanitized : rawSql,
@@ -501,7 +674,8 @@ export class SymbolicGateway {
       stateless: Boolean(input.stateless),
       minReserve: input.minReserve ?? 50000,
       maxAutonomousLimit: input.maxAutonomousLimit ?? 50000,
-      cfoSigned: Boolean(input.cfoSigned),
+      cfoSigned: approval.cfoSigned,
+      ...(approval.approvalToken ? { approvalToken: approval.approvalToken } : {}),
       debitTotal: input.debitTotal !== undefined ? Number(input.debitTotal) : odooEval.lineChecks?.debitTotal,
       creditTotal: input.creditTotal !== undefined ? Number(input.creditTotal) : odooEval.lineChecks?.creditTotal,
       statutoryVat: input.statutoryVat ?? 0.14,
@@ -539,6 +713,7 @@ export class SymbolicGateway {
       redactions: this.endpoint ? Math.max(scrubbed.redactions, data.pii_entities_redacted ?? data.redactions ?? 0) : (data.redactions ?? 0),
       sanitizedSql: data.sanitized_sql || data.tokenized_payload || scrubbed.sanitized,
       counterfactualPatch: verified ? null : (data.counterfactual_patch ?? data.counterfactualPatch ?? null),
+      ...(approval.approvalVerification ? { approvalVerification: approval.approvalVerification } : {}),
       reason: verified
         ? null
         : (odooViolations[0] || data.violation_reason || data.violated_invariants?.[0] || data.unsat_core?.[0] || `INV_Z3_UNSAT (${data.ast_analysis?.statement_type || 'MUTATION'})`),
