@@ -1,6 +1,14 @@
 name: Verify Public Z3 Proofs, SDK & MCP Verifier
 on: [push, pull_request, workflow_dispatch]
 jobs:
+  verify-rust-harness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run pure-Rust public verification harness tests
+        run: cargo test --manifest-path rust-verifier-harness/Cargo.toml --verbose
+
   verify-public-proofs:
     runs-on: ubuntu-latest
     steps:

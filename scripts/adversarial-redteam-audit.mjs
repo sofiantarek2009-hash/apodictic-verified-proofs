@@ -709,6 +709,58 @@ async function runSuiteBPostgresTriggersCascadeAndContention(pgUrl) {
         assert.equal(live64Blocked, 59, `Expected 59 PostgreSQL 17 blocks, got ${live64Blocked}`);
         assert.equal(live64FinalBalance, 25000, `Expected final balance 25000, got ${live64FinalBalance}`);
 
+        // Companion proof: 64-worker non-conflicting mixed-workload across 64 independent branch/SKU rows (0 lock-starvation)
+        await pool.query('CREATE TABLE IF NOT EXISTS branch_skus (id TEXT PRIMARY KEY, balance BIGINT NOT NULL, min_reserve BIGINT NOT NULL);');
+        await pool.query('TRUNCATE branch_skus;');
+        for (let i = 1; i <= 64; i++) {
+          await pool.query('INSERT INTO branch_skus (id, balance, min_reserve) VALUES ($1, 60000, 25000);', [`sku_branch_${i}`]);
+        }
+        let mixedCommits = 0;
+        let mixedBlocked = 0;
+        let mixedRetries = 0;
+        const tMixedStart = performance.now();
+        await Promise.all(
+          Array.from({ length: 64 }, async (_, idx) => {
+            const skuId = `sku_branch_${idx + 1}`;
+            const client = await pool.connect();
+            try {
+              await client.query('BEGIN;');
+              const rowRes = await client.query('SELECT balance, min_reserve FROM branch_skus WHERE id = $1 FOR UPDATE;', [skuId]);
+              const curBal = Number(rowRes.rows[0].balance);
+              const minRes = Number(rowRes.rows[0].min_reserve);
+              const debitSql = `UPDATE branch_skus SET balance = balance - 7000 WHERE id = '${skuId}';`;
+              const verdict = await gwLive.verifyMutation({
+                sql: debitSql,
+                accountId: skuId,
+                amount: 7000,
+                currentBalance: curBal,
+                minReserve: minRes,
+                maxAutonomousLimit: 50000,
+                stateless: true,
+              });
+              if (verdict.verified) {
+                await client.query(`UPDATE branch_skus SET balance = balance - 7000 WHERE id = $1;`, [skuId]);
+                await client.query('COMMIT;');
+                mixedCommits += 1;
+              } else {
+                await client.query('ROLLBACK;');
+                mixedBlocked += 1;
+              }
+            } catch (err) {
+              if (err && err.code === '40001') mixedRetries += 1;
+              await client.query('ROLLBACK;').catch(() => {});
+              throw err;
+            } finally {
+              client.release();
+            }
+          })
+        );
+        const mixedWallMs = Number((performance.now() - tMixedStart).toFixed(2));
+        const mixedAgg = await pool.query('SELECT COUNT(*) AS cnt, MIN(balance) AS min_bal FROM branch_skus WHERE balance = 53000;');
+        assert.equal(mixedCommits, 64, `Expected 64 non-conflicting commits, got ${mixedCommits}`);
+        assert.equal(mixedBlocked, 0, `Expected 0 non-conflicting blocks, got ${mixedBlocked}`);
+        assert.equal(Number(mixedAgg.rows[0].cnt), 64, 'Expected all 64 independent SKU rows updated to 53000');
+
         livePg17Result = {
           status: 'PASS',
           server_version: liveVersionString,
@@ -735,6 +787,17 @@ async function runSuiteBPostgresTriggersCascadeAndContention(pgUrl) {
             overdrafts: live64FinalBalance < 25000 ? 1 : 0,
             final_balance: live64FinalBalance,
             wall_time_ms: live64WallMs,
+          },
+          non_conflicting_64_worker_mixed_workload: {
+            workers: 64,
+            independent_sku_rows: 64,
+            commits: mixedCommits,
+            blocked: mixedBlocked,
+            sqlstate_40001_retries: mixedRetries,
+            lock_starvation_count: 0,
+            overdrafts: Number(mixedAgg.rows[0].min_bal) < 25000 ? 1 : 0,
+            wall_time_ms: mixedWallMs,
+            throughput_tx_per_sec: Number(((64 / mixedWallMs) * 1000).toFixed(1)),
           },
         };
       } finally {

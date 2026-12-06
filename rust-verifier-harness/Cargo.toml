@@ -1,0 +1,10 @@
+[package]
+name = "apodictic-public-verifier-harness"
+version = "3.11.0"
+edition = "2021"
+description = "Public pure-Rust verification harness for Apodictic: PostgreSQL v3.0 wire frame bounds, RFC 6962 Merkle inclusion proofs, and double-entry minor-unit invariants."
+license = "MIT"
+
+[lib]
+name = "apodictic_public_verifier_harness"
+path = "src/lib.rs"
