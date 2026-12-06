@@ -14,6 +14,7 @@ import {
   inspectMcpEnvelope,
   parseCliArgs,
   runSchemaInit,
+  runZeroConfigAudit,
   scanApodicticMcpToolGuard,
   signEd25519ApprovalToken,
 } from './bin/apodictic-mcp-verifier.mjs';
@@ -173,15 +174,15 @@ rl.on('line', (l) => {
   assert.equal(serveOutputs.find((m) => m.id === 1).result.protocolVersion, '2024-11-05');
   assert.deepEqual(serveOutputs.find((m) => m.id === 2).result, {});
   const tools = serveOutputs.find((m) => m.id === 3).result.tools;
-  assert.equal(tools.length, 8);
+  assert.equal(tools.length, 10);
   assert.ok(tools.some((t) => t.name === 'apodictic_evaluate_policy'));
   assert.ok(tools.some((t) => t.name === 'apodictic_merkle_proof'));
   assert.ok(tools.some((t) => t.name === 'apodictic_flush_escrow'));
   for (const t of tools) {
     assert.ok(t.inputSchema && typeof t.inputSchema.properties === 'object', `Tool ${t.name} missing inputSchema.properties`);
   }
-  assert.deepEqual(serveOutputs.find((m) => m.id === 4).result, { resources: [] });
-  assert.deepEqual(serveOutputs.find((m) => m.id === 5).result, { prompts: [] });
+  assert.equal(serveOutputs.find((m) => m.id === 4).result.resources.length, 2);
+  assert.equal(serveOutputs.find((m) => m.id === 5).result.prompts.length, 2);
   assert.equal(serveOutputs.find((m) => m.id === 6).result.structuredContent.valid, true);
 
   // 5. Apodictic MCP Tool-Call Prompt-Injection & Command-Smuggling Guard test (incl zero-width evasion & percent-encoded traversal)
@@ -600,6 +601,10 @@ rl.on('line', (l) => {
     const initOdoo = await runSchemaInit({ odooUrl: docOdooBase });
     assert.equal(initOdoo.deadlock_check.consistent, true);
     assert.ok(initOdoo.policy_ir.detectedTables.some((t) => t.name === 'account_move'));
+
+    const zeroAudit = await runZeroConfigAudit({ demo: true, json: true });
+    assert.equal(zeroAudit.result.auto_compiled_invariants.length, 5);
+    assert.equal(zeroAudit.result.would_block_count, 4);
   } finally {
     await hitlProxy.closeAsync();
     await new Promise((r) => webhookSrv.close(() => r()));

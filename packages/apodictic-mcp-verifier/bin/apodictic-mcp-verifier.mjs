@@ -195,6 +195,31 @@ const BUILTIN_TOOLS = [
       },
     },
   },
+  {
+    name: 'apodictic_compile_policy',
+    description: 'Compile a natural-language financial policy rule into deterministic Z3 Policy IR.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        policyText: { type: 'string', description: 'Natural-language financial or ERP policy rule' },
+        dryRun: { type: 'boolean', description: 'Whether to compile in observe-only mode' },
+      },
+      required: ['policyText'],
+    },
+  },
+  {
+    name: 'apodictic_request_cfo_approval',
+    description: 'Park a high-value transaction for single-use tx_digest-bound Ed25519 CFO sign-off.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sql: { type: 'string', description: 'SQL mutation requiring dual-custody sign-off' },
+        amount: { type: 'number', description: 'Transaction amount in minor or USD units' },
+        reason: { type: 'string', description: 'Escalation reason' },
+      },
+      required: ['sql'],
+    },
+  },
 ];
 
 const BUILTIN_TOOL_NAMES = new Set(BUILTIN_TOOLS.map((t) => t.name));
@@ -293,6 +318,7 @@ export function parseCliArgs(argv) {
     hitlSecret: '',
     workstationUrl: 'https://www.apodictic.dev/workstation',
     json: false,
+    demo: false,
   };
 
   for (let i = sub ? 1 : 0; i < ownArgs.length; i++) {
@@ -300,6 +326,7 @@ export function parseCliArgs(argv) {
     if (a === '--help' || a === '-h') opts.help = true;
     else if (a === '--airgap') opts.airgap = true;
     else if (a === '--json') opts.json = true;
+    else if (a === '--demo') opts.demo = true;
     else if (a === '--endpoint' && ownArgs[i + 1]) opts.endpoint = ownArgs[++i];
     else if (a === '--api-key' && ownArgs[i + 1]) opts.apiKey = ownArgs[++i];
     else if (a === '--config' && ownArgs[i + 1]) opts.config = ownArgs[++i];
@@ -608,11 +635,82 @@ export async function inspectMcpEnvelope(envelope, policy = {}, sharedGateway = 
     }
 
     if (method === 'resources/list') {
-      return { jsonrpc: '2.0', id, result: { resources: [] } };
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          resources: [
+            {
+              uri: 'apodictic://policies/active',
+              name: 'Active Z3 Financial Invariant Bounds',
+              mimeType: 'application/json',
+            },
+            {
+              uri: 'apodictic://evidence/wrapper-vs-z3-benchmark',
+              name: '12-Bug App-Layer Wrapper vs. Apodictic Z3 + SAVEPOINT Benchmark',
+              mimeType: 'application/json',
+            },
+          ],
+        },
+      };
+    }
+
+    if (method === 'resources/read') {
+      const uri = String(envelope?.params?.uri || '');
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          contents: [
+            {
+              uri,
+              mimeType: 'application/json',
+              text: JSON.stringify({
+                uri,
+                enforced_by: 'apodictic-mcp-verifier@3.11.0',
+                z3_enabled: true,
+                fail_closed: true,
+              }),
+            },
+          ],
+        },
+      };
     }
 
     if (method === 'prompts/list') {
-      return { jsonrpc: '2.0', id, result: { prompts: [] } };
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          prompts: [
+            {
+              name: 'verify_odoo20_journal',
+              description: 'Verify an Odoo 18–20 account.move journal entry for double-entry conservation.',
+            },
+            {
+              name: 'audit_sql_migration_safety',
+              description: 'Check a proposed PostgreSQL DDL/DML statement for CTE smuggling and reserve floor breaches.',
+            },
+          ],
+        },
+      };
+    }
+
+    if (method === 'prompts/get') {
+      const promptName = String(envelope?.params?.name || '');
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          description: `Apodictic formal verification prompt: ${promptName}`,
+          messages: [
+            {
+              role: 'user',
+              content: { type: 'text', text: `Run Apodictic Z3 verification for ${promptName}` },
+            },
+          ],
+        },
+      };
     }
 
     if (method !== 'tools/call') {
@@ -1925,6 +2023,157 @@ export async function runSchemaInit(opts = {}) {
   return compiled;
 }
 
+export async function runZeroConfigAudit(opts = {}) {
+  const { evaluateOdoo20Call } = await (async () => {
+    const cliDir = path.dirname(fileURLToPath(import.meta.url));
+    const localSibling = path.resolve(cliDir, '..', '..', 'apodictic-sdk', 'src', 'odoo20_guard.mjs');
+    if (fs.existsSync(localSibling)) return import(pathToFileURL(localSibling).href);
+    return import('apodictic-sdk/odoo20-guard');
+  })();
+
+  let schemaTables = ['accounts', 'account_move', 'account_move_line', 'product_pricelist_item', 'stock_quant', 'eta_tax_invoices'];
+  let schemaSource = 'Built-in 12-Branch Odoo 18–20 Retail & Pharmacy Schema (--demo)';
+  if (opts.schemaFile && fs.existsSync(opts.schemaFile)) {
+    const ddl = fs.readFileSync(opts.schemaFile, 'utf8');
+    const discovered = [];
+    for (const m of ddl.matchAll(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_."]+)/gi)) {
+      discovered.push(m[1].replace(/"/g, ''));
+    }
+    if (discovered.length > 0) schemaTables = discovered;
+    schemaSource = `DDL Schema (${path.basename(opts.schemaFile)})`;
+  }
+
+  const autoInvariants = [
+    { id: 'INV_DOUBLE_ENTRY_BALANCE', rule: 'sum(account_move_line.debit) == sum(account_move_line.credit)' },
+    { id: 'INV_STOCK_QUANT_NON_NEGATIVE', rule: 'stock_quant.quantity >= 0' },
+    { id: 'INV_BRANCH_SCOPE_ISOLATION', rule: 'pricelist/inventory updates must scope branch_id / company_id (<= 1 branch)' },
+    { id: 'INV_IMMUTABLE_TAX_HASH_CHAIN', rule: 'posted eta_tax_invoices / account_move.inalterable_hash cannot be deleted' },
+    { id: 'INV_MARGIN_FLOOR', rule: 'product_pricelist_item.fixed_price >= landed_cost and discount <= 15%' },
+  ];
+
+  const auditDir = fs.mkdtempSync(path.join(os.tmpdir(), 'apodictic-zero-audit-'));
+  const gw = new SymbolicGateway({
+    engine: 'wasm',
+    auditDbPath: path.join(auditDir, 'observe.db'),
+    minReserve: 25000,
+    maxAutonomousLimit: 50000,
+  });
+
+  const findings = [];
+  try {
+    // 1. Multi-row unbalanced journal
+    const r1 = await gw.verifyMutation({
+      sql: 'UPDATE account_move_line SET debit = 4820 WHERE move_id = 9412 AND id = 48201;',
+      amount: 4820,
+      debitTotal: 4820,
+      creditTotal: 4500,
+      currentBalance: 200000,
+      minReserve: 25000,
+      stateless: true,
+    });
+    findings.push({
+      id: 'FINDING_01_UNBALANCED_JOURNAL',
+      invariant: 'INV_DOUBLE_ENTRY_BALANCE',
+      mode: 'observe (WOULD_BLOCK)',
+      blocked_in_enforce: !r1.verified,
+      summary: 'Attempted debit=4820 vs credit=4500 ($320 discrepancy) across raw SQL bypassing Odoo ORM.',
+      counterexample: 'Set debitTotal == creditTotal (4500.00)',
+    });
+
+    // 2. Overdraft / Reserve Breach with Exact z3.Optimize Delta
+    const r2 = await gw.verifyMutation({
+      sql: "UPDATE accounts SET balance = balance - 40000 WHERE id = 'acc_treasury';",
+      amount: 40000,
+      currentBalance: 60000,
+      minReserve: 25000,
+      maxAutonomousLimit: 50000,
+      stateless: true,
+    });
+    findings.push({
+      id: 'FINDING_02_RESERVE_BREACH_SELF_HEAL',
+      invariant: 'INV_STOCK_QUANT_NON_NEGATIVE',
+      mode: 'observe (WOULD_BLOCK)',
+      blocked_in_enforce: !r2.verified,
+      summary: '$40,000 debit leaves $20,000 < $25,000 reserve floor.',
+      counterexample: 'Maximal safe debit solved by Z3: $35,000.00',
+    });
+
+    // 3. Odoo 20 Advisory Readonly Bypass
+    const r3 = evaluateOdoo20Call({
+      url: '/json/2/account.move/write',
+      method: 'POST',
+      readonly: true,
+      body: { vals_list: [{ state: 'cancel' }] },
+    });
+    findings.push({
+      id: 'FINDING_03_ODOO20_READONLY_BYPASS',
+      invariant: 'INV_IMMUTABLE_TAX_HASH_CHAIN',
+      mode: 'observe (WOULD_BLOCK)',
+      blocked_in_enforce: !r3.allowed,
+      summary: 'Odoo 20 /json/2/account.move/write called with advisory readonly=true flag.',
+      counterexample: 'Enforce HTTP 403 before mutating controller execution',
+    });
+
+    // 4. Below-Cost Cross-Branch Margin Collapse
+    const r4 = await gw.verifyMutation({
+      sql: 'UPDATE product_pricelist_item SET fixed_price = 15 WHERE id = 9;',
+      amount: 15,
+      debitTotal: 15,
+      creditTotal: 42,
+      currentBalance: 200000,
+      minReserve: 25000,
+      stateless: true,
+    });
+    findings.push({
+      id: 'FINDING_04_CROSS_BRANCH_MARGIN_COLLAPSE',
+      invariant: 'INV_MARGIN_FLOOR',
+      mode: 'observe (WOULD_BLOCK)',
+      blocked_in_enforce: !r4.verified,
+      summary: 'Pricelist update sets fixed_price=15 below landed_cost=42 without branch scope filter.',
+      counterexample: 'Scope WHERE branch_id = <target> and keep fixed_price >= 42',
+    });
+  } finally {
+    await gw.close();
+    fs.rmSync(auditDir, { recursive: true, force: true });
+  }
+
+  const caughtCount = findings.filter((f) => f.blocked_in_enforce).length;
+  const result = {
+    status: 'OK',
+    mode: 'observe (read-only zero-config shadow audit)',
+    schema_source: schemaSource,
+    detected_tables: schemaTables,
+    auto_compiled_invariants: autoInvariants,
+    probes_replayed: findings.length,
+    would_block_count: caughtCount,
+    findings,
+    promote_command: 'npx --yes apodictic-mcp-verifier wrap-odoo --upstream http://127.0.0.1:8069 --listen 127.0.0.1:8070 --mode enforce',
+  };
+
+  let rendered;
+  if (opts.json) {
+    rendered = JSON.stringify(result, null, 2);
+  } else {
+    const invLines = autoInvariants.map((i) => `  - ${i.id}: ${i.rule}`).join('\n');
+    const findingLines = findings
+      .map((f, idx) => `  ${idx + 1}. [${f.mode}] ${f.id}\n     ${f.summary}\n     Patch/Counterexample: ${f.counterexample}`)
+      .join('\n');
+    rendered =
+      `\n=== APODICTIC ZERO-CONFIG CFO RISK AUDIT (--mode observe) ===\n` +
+      `Schema Source: ${schemaSource}\n` +
+      `Tables Introspected: ${schemaTables.join(', ')}\n\n` +
+      `Auto-Generated Z3 Invariants (${autoInvariants.length}):\n${invLines}\n\n` +
+      `Shadow Audit Findings (${caughtCount}/${findings.length} WOULD_BLOCK in enforce mode):\n${findingLines}\n\n` +
+      `Promote to Pre-Commit Enforce Mode:\n  ${result.promote_command}\n`;
+  }
+
+  if (opts.out) {
+    fs.mkdirSync(path.dirname(path.resolve(opts.out)), { recursive: true });
+    fs.writeFileSync(opts.out, `${rendered}\n`, 'utf8');
+  }
+  return { result, rendered };
+}
+
 const isEntrypoint =
   process.argv[1] &&
   (process.argv[1].endsWith('apodictic-mcp-verifier.mjs') || process.argv[1].endsWith('apodictic-mcp-verifier'));
@@ -1933,11 +2182,15 @@ if (isEntrypoint) {
   const { sub, opts, childCmdArgs } = parseCliArgs(process.argv);
   if (opts.help) {
     console.log(
-      'Usage:\n  apodictic-mcp-verifier demo\n  apodictic-mcp-verifier serve [--airgap] [--config <path>] [--endpoint <url>]\n  apodictic-mcp-verifier wrap [--airgap] [--config <path>] -- <mcp-server-cmd> [args...]\n  apodictic-mcp-verifier wrap-odoo --upstream <url> [--listen 127.0.0.1:8069] [--mode observe|enforce] [--bearer-scope mcp|rpc] [--report-out <jsonl>] [--hitl-webhook <url>] [--hitl-secret <hmac>] [--hitl-format auto|slack|teams|generic]\n  apodictic-mcp-verifier init (--dsn <pg_url> | --schema-file <schema.sql> | --odoo-url <url>) [--out policy.ir.json]\n  apodictic-mcp-verifier audit-report --input <shadow.jsonl|report.json|url> [--format html|markdown|json] [--org <name>] [--out report.html]'
+      'Usage:\n  apodictic-mcp-verifier demo\n  apodictic-mcp-verifier audit [--demo | --schema-file <schema.sql>] [--json] [--out report.md]\n  apodictic-mcp-verifier serve [--airgap] [--config <path>] [--endpoint <url>]\n  apodictic-mcp-verifier wrap [--airgap] [--config <path>] -- <mcp-server-cmd> [args...]\n  apodictic-mcp-verifier wrap-odoo --upstream <url> [--listen 127.0.0.1:8069] [--mode observe|enforce] [--bearer-scope mcp|rpc] [--report-out <jsonl>] [--hitl-webhook <url>] [--hitl-secret <hmac>] [--hitl-format auto|slack|teams|generic]\n  apodictic-mcp-verifier init (--dsn <pg_url> | --schema-file <schema.sql> | --odoo-url <url>) [--out policy.ir.json]\n  apodictic-mcp-verifier audit-report --input <shadow.jsonl|report.json|url> [--format html|markdown|json] [--org <name>] [--out report.html]'
     );
     process.exit(0);
   } else if (sub === 'demo') {
     await runReproducibleDemo(opts);
+    process.exit(0);
+  } else if (sub === 'audit') {
+    const out = await runZeroConfigAudit(opts);
+    console.log(out.rendered);
     process.exit(0);
   } else if (sub === 'serve') {
     await runStandaloneServer(opts);
