@@ -4,7 +4,7 @@
   "components": [
     {
       "name": "apodictic-sdk",
-      "version": "3.10.1",
+      "version": "3.11.0",
       "license": "MIT",
       "dependencies": {
         "@electric-sql/pglite": "^0.5.17",
@@ -13,11 +13,11 @@
     },
     {
       "name": "apodictic-mcp-verifier",
-      "version": "3.10.1",
+      "version": "3.11.0",
       "license": "MIT",
       "dependencies": {
         "@electric-sql/pglite": "^0.5.17",
-        "apodictic-sdk": "^3.10.1",
+        "apodictic-sdk": "^3.11.0",
         "z3-solver": "^5.4.1"
       }
     },
