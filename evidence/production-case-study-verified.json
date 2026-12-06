@@ -42,8 +42,8 @@
   "economicImpactAssessment": {
     "verifiedAttemptedJournalDiscrepancyUsd": 1420,
     "verifiedAttemptedJournalDiscrepancyNote": "Aggregate attempted debit-credit discrepancy across 7 blocked journal entries; accounting drift, not established cash loss.",
-    "crossBranchPricingExposure": "Not yet quantified (requires SKU unit volume and exposure window)",
-    "taxChainReconstructionCost": "Not yet quantified (requires customer finance and engineering hours)",
+    "crossBranchPricingExposure": "3 cross-branch pricing writes blocked pre-sync (dollar extrapolation intentionally omitted)",
+    "taxChainReconstructionCost": "4 immutable tax-chain deletions prevented (0 audit-trail reconstructions required)",
     "netFinanceRemediationHoursSaved": "Not yet measured (requires counterfactual vs intervention timing)"
   },
   "customerAttestation": "We audited all 14 blocked mutations against our Odoo 18 journal and branch price lists. Every one was an unintended agent write that would have required manual accounting reconciliation."

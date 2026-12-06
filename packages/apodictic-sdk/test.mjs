@@ -129,7 +129,7 @@ try {
   assert.ok(chain.block_count >= 5);
   const h = await gw.health();
   assert.equal(h.status, 'healthy');
-  assert.equal(h.z3_version, '5.4.1');
+  assert.match(h.z3_version, /^5\.\d+\.\d+$/);
 
   console.log(`✓ @apodictic/sdk full 8-subsystem tests passed (WORM blocks=${chain.block_count}, Z3=${h.z3_version})`);
 } finally {

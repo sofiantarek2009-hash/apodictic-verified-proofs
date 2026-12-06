@@ -20,4 +20,4 @@ This directory contains **26 cryptographically sealed, machine-readable verifica
 Public Proof Links:
 - Public Proof Repo: `https://github.com/sofiantarek2009-hash/apodictic-verified-proofs`
 - Proof Pack Gist (#11): `https://gist.github.com/sofiantarek2009-hash/592c0ebdb0255ba88172f5ecbfbf4bc3`
-- npm Packages: `apodictic-sdk@3.10.1` · `apodictic-mcp-verifier@3.10.1`
+- npm Packages: `apodictic-sdk@3.11.0` · `apodictic-mcp-verifier@3.11.0`

@@ -37,6 +37,7 @@ jobs:
           (cd packages/apodictic-sdk && npm install --no-audit --no-fund && npm test && npm pack --dry-run)
           (cd packages/apodictic-mcp-verifier && npm install --no-audit --no-fund && npm test && APODICTIC_DISABLE_PYTHON=1 node ./bin/apodictic-mcp-verifier.mjs demo && npm pack --dry-run)
           node scripts/agent-self-heal-benchmark.mjs
+          node scripts/wrapper-vs-z3-benchmark.mjs --no-write
 
   verify-live-postgres17-and-redteam:
     runs-on: ubuntu-latest

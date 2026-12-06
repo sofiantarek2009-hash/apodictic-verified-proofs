@@ -1,6 +1,8 @@
 //! Public pure-Rust verification harness for Apodictic v3.11.0.
 //! Zero external dependencies; mirrors core fail-closed bounds without exposing proprietary IP.
 
+pub mod bug_checker;
+
 pub const MAX_PG_WIRE_FRAME_BYTES: usize = 16 * 1024 * 1024; // 16 MiB fail-closed cap
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -2,8 +2,8 @@
   "generated_at": "2026-11-26T16:14:12.000Z",
   "base_git_commit": "ca612a9195ba4707cf887fa7c7bec487e2f6b6c3",
   "packages": {
-    "apodictic-sdk": "3.10.1",
-    "apodictic-mcp-verifier": "3.10.1"
+    "apodictic-sdk": "3.11.0",
+    "apodictic-mcp-verifier": "3.11.0"
   },
   "public_proof_gists": {
     "gist_11_v3_10_1_proof_pack": "https://gist.github.com/sofiantarek2009-hash/592c0ebdb0255ba88172f5ecbfbf4bc3"
